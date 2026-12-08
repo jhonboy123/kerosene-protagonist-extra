@@ -395,7 +395,8 @@ const Kit* equippedIn(const Kits& kits,uint32_t slot) {
     auto it=std::find_if(kits.begin(),kits.end(),[slot](const Kit& k){return k.category==slot;});
     return it==kits.end()?nullptr:&*it;
 }
-bool chooseLayer(const Snapshot& s,uint32_t slot,uint32_t id,bool custom) {
+bool chooseLayer(const Snapshot& s,uint32_t slot,uint32_t id,bool custom,
+                 const char* enabledMessage="Body layer override on") {
     if(!PED::IS_PED_HUMAN(s.ped)){util::notify("This character uses a non-human skeleton");return false;}
     auto& history=remember(s);
     auto& current=slot==wardrobeLook::genitals?history.groin:history.chest;
@@ -426,7 +427,7 @@ bool chooseLayer(const Snapshot& s,uint32_t slot,uint32_t id,bool custom) {
     current=std::move(next);
     history.lastRepairAttempt.clear();
     if(slot==wardrobeLook::genitals && enable){history.lastVisibleGenitals=current.piece;history.keepGenitalsHidden=false;}
-    util::notify(enable?"Body layer override on":"Body layer override off");
+    util::notify("%s",enable?enabledMessage:"Body layer override off");
     return true;
 }
 bool forcePart(const Snapshot& s,uint32_t id) {
@@ -510,10 +511,19 @@ void takeAll(const Snapshot& s) {
     auto& history=remember(s);
     for(const auto& item:removed)history.removed[item.id]=item;
     if(!ok)return util::notify("%s",why.c_str());
-    if(!wardrobeLook::isCurrent(s))return;
+    Snapshot after;
+    if(!wardrobeLook::reread(s,after,why))return;
+    const auto chestSlot=wardrobeLook::nipples;
+    if(!history.chest.piece.id && !equippedIn(after.kits,chestSlot) && storySkin::femaleAppearance(s.ped,s.model)) {
+        // Resolving a resumed story skin can yield. Check the same actor and slot again
+        // before enabling the same override that the menu exposes.
+        if(!wardrobeLook::reread(s,after,why))return;
+        if(!remember(after).chest.piece.id && !equippedIn(after.kits,chestSlot)) {
+            chooseLayer(after,chestSlot,luciaNipples,false,"Force Lucia Nipples enabled");
+            return;
+        }
+    }
     if(s.model==0xFBF1DAE41545B75Dull && !history.keepGenitalsHidden) {
-        Snapshot after;
-        if(!wardrobeLook::read(after,why))return;
         const auto* genital=equippedIn(after.kits,wardrobeLook::genitals);
         const auto* before=equippedIn(s.kits,wardrobeLook::genitals);
         if(before && before->state!=wardrobeLook::genitalHidden)history.lastVisibleGenitals=*before;
@@ -817,7 +827,7 @@ int buildMenu() {
         if (!capture(s,why)) {m.info("Appearance unavailable",why);modelVariants(m,active());return;}
         Actor actor{s.ped,s.model};
         m.link("Wearing Now",wearing,"Select a rendered piece to remove it.").val([n=s.kits.size()]{return util::fmt("%zu",n);});
-        m.action("Take Off Everything","Remove all detachable clothes and accessories on this model.",[actor]{post("Taking off clothes",actor,takeAll);});
+        m.action("Take Off Everything","Remove detachable clothing and accessories. A female model with an empty nipple slot gets Force Lucia Nipples.",[actor]{post("Taking off clothes",actor,takeAll);});
         m.action("Restore Body Parts","Restore missing body components from this model's own look. Keep clothing and physique.",[actor]{post("Restoring body parts",actor,restoreBody);});
         const auto* genital=equippedIn(s.kits,wardrobeLook::genitals);
         const std::string visibility=!genital?"Not equipped":genital->state==wardrobeLook::genitalHidden?"Hidden":"Visible";

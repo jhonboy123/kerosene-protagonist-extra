@@ -13,6 +13,8 @@
 
 Open **Home → Wardrobe** for the active character or **Home → Peds → Wardrobe** from the Peds menu. These controls use the game's body components. Availability depends on the character model, and clothing can cover an equipped part.
 
+After **Take Off Everything**, a female model with an empty nipple slot automatically gets **Force Lucia Nipples**. You can turn it off in Wardrobe. The check uses the visible model, including appearances applied to a story protagonist, and respects an existing piece or manual override.
+
 | Menu option | What it does |
 | --- | --- |
 | **Take Off Everything** / **Restore Body Parts** | Remove detachable clothing and accessories, or recover missing body parts from the character's own appearance while keeping the current clothes and physique. On Jason, removing clothes also tries to recover his genital component unless you explicitly hid it. |

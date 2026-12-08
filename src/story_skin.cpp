@@ -1,4 +1,5 @@
 #include "wardrobe_look.h"
+#include <map>
 
 namespace storySkin {
 namespace {
@@ -10,6 +11,7 @@ struct Skin {
     Ped applied{}, attempted{}, checked{};
 };
 Skin heroes[]={{0x072B3FF4u,0xFBF1DAE41545B75Dull},{0xD058819Fu,0x6B13B6B43F959856ull}};
+std::map<uint64_t,bool> femaleModels;
 std::string changeError;
 std::wstring path(){return util::dataDir()+L"story-skins.ini";}
 std::string prefix(const Skin& s){return s.owner==heroes[0].owner?"jason.":"lucia.";}
@@ -76,6 +78,7 @@ bool change(Skin& s,Ped actor,uint64_t model,const std::function<bool(Ped)>& pre
         changeError="This model needs a different skeleton";
         return false;
     }
+    femaleModels[model] = !PED::IS_PED_MALE(source);
     if(prepare && !prepare(source))return false;
     Kits target;
     if(selected)target=*selected;
@@ -137,6 +140,21 @@ uint64_t appearance(Ped actor){
     return game::modelOf(actor);
 }
 const char* lastError(){return changeError.c_str();}
+bool femaleAppearance(Ped actor, uint64_t model) {
+    if (!game::exists(actor) || !model || appearance(actor) != model) return false;
+    if (game::modelOf(actor) == model)
+        return PED::IS_PED_HUMAN(actor) && !PED::IS_PED_MALE(actor);
+    auto known = femaleModels.find(model);
+    if (known != femaleModels.end()) return known->second;
+
+    // A previous session may already have dressed the story ped. Its own sex still
+    // belongs to the protagonist, so query a temporary instance of the visible model.
+    Donor donor;
+    if (!donor.open(model,actor) || game::modelOf(donor.actor) != model) return false;
+    const bool female = PED::IS_PED_HUMAN(donor.actor) && !PED::IS_PED_MALE(donor.actor);
+    femaleModels[model] = female;
+    return female;
+}
 bool active(Ped actor){
     for(const auto& s:heroes)if(s.model && s.applied.valid() && s.applied==actor)return true;
     return false;

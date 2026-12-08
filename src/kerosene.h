@@ -120,6 +120,7 @@ extern const int kWeaponSetCount;
 
 namespace storySkin {
 uint64_t appearance(Ped actor);
+bool femaleAppearance(Ped actor, uint64_t model);  // worker fiber: may resolve a resumed appearance
 bool active(Ped actor);
 const char* lastError();
 void wardrobeChanged(Ped actor);
