@@ -2,7 +2,7 @@
 
 ## Fixes and Mandy MOD
 
-- **Classic Mandy on Lucia.** Open **Home → Mandy MOD**, immediately below **Player**, and select **Enable**. The mod requests Lucia if another character is active, then equips the default appearance of `cs_mandy` on Lucia's story character. The menu shows when the switch has finished. If the story prevents switching, the request stays pending until you can select Lucia.
+- **Classic Mandy on Lucia.** Open **Home → Mandy MOD**, immediately below **Player**, and select **Enable**. The mod requests Lucia if another character is active, then equips Mandy's denim shorts and cropped tank top from the same `cs_mandy` outfit preset on every launch. The menu shows when the switch has finished. If the story prevents switching, the request stays pending until you can select Lucia.
 - **Keep playing after a restart.** Enable is remembered for the next launch. Once Mandy is equipped, you can switch to Jason normally. **Disable** restores Lucia's previous outfit, including a custom appearance. If you disable while playing Jason, restoration waits for Lucia.
 - **Movement and hotkeys.** The ViceHook input change lets movement and gameplay keys through while Kerosene is open. F1 opens Kerosene by default in LarpCity. On compatible LarpCity builds, the HUD shows whether F5 selected automatic controls or on-foot controls.
 - **Wardrobe and saved models.** Wardrobe changes verify the equipped pieces and attempt to restore the previous outfit when a combination fails. In **Home → Peds**, save a named model and outfit, then load, rename, update or delete it in **Saved Models**.

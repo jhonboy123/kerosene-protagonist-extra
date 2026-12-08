@@ -4,6 +4,7 @@ namespace mandy {
 namespace {
 constexpr uint32_t lucia = 0xD058819Fu;
 constexpr uint64_t classicMandy = 0x95460BFDB3907738ull;
+constexpr uint32_t classicOutfit = 0x8241E9C0u; // Denim shorts and cropped tank top, first authored variant.
 util::Ini preferences;
 bool enabled = false, pending = false, requested = false;
 double requestedAt = 0, stableSince = 0, nextCheck = 0;
@@ -35,6 +36,11 @@ void configure(bool on) {
     report(on ? "Waiting for Lucia" : pending ? "Restoring when Lucia is active" : "Disabled");
 }
 bool apply(Ped actor) {
+    wardrobeLook::Kits classic;
+    if (!wardrobeLook::modelOutfit(classicMandy, classicOutfit, classic)) {
+        util::log("Mandy MOD: classic outfit missing from wardrobe indexes");
+        return false;
+    }
     if (!hasBackup()) {
         uint64_t model = 0;
         wardrobeLook::Kits kits;
@@ -46,7 +52,7 @@ bool apply(Ped actor) {
         file.seti("previous.customized", customized ? 1 : 0);
         if (!save(file)) return false;
     }
-    if (!storySkin::choose(lucia,actor,classicMandy,{})) return false;
+    if (!storySkin::chooseOutfit(lucia,actor,classicMandy,classic)) return false;
     auto file = preferences;
     file.seti("equipped",1);
     return save(file);
