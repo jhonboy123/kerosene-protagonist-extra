@@ -10,12 +10,14 @@ HANDLE instanceMarker = nullptr;
 
 void buildMenus() {
     const int home = ui::create("Main Menu", "main_menu");  // id 0: where the menu opens
-    const int playerM = player::buildMenu();
-    const int mandyM = mandy::buildMenu();
+    const int nsfwMenu = wardrobe::buildNsfwMenu();
+    const int playerM = player::buildMenu(nsfwMenu);
+    mandy::loadLegacy();
+    const int protagonistM = protagonist::buildMenu();
     const int spawner = vehicles::buildSpawner();
     const int vopts = vehicles::buildOptions();
     const int weaponsM = weapons::buildMenu();
-    const int wardrobeM = wardrobe::buildMenu();
+    const int wardrobeM = wardrobe::buildMenu(nsfwMenu);
     const int pedM = peds::buildMenu(wardrobeM);
     const int animsM = anims::buildMenu();
     const int npcM = npc::buildMenu();
@@ -34,7 +36,7 @@ void buildMenus() {
     ui::get(pedM).link("Animations", animsM, "Every scenario animation in the game, on you or the peds around you.");
     ui::get(home)
         .link("Player", playerM, "God mode, invisibility, noclip, first person, wanted level, cash, vitals.")
-        .link("Mandy MOD", mandyM, "Play as Mandy, Vicky or a saved model on Lucia's story profile.")
+        .link("Protagonist Mod", protagonistM, "Choose Lucia's body and use her story wardrobe.").exp()
         .link("Weapons", weaponsM, "Every weapon by name, loadouts, infinite ammo, explosive rounds and gun modes.")
         .link("Vehicle Spawner", spawner, "Every vehicle in the game by category, spawn inside, despawn previous.")
         .link("Vehicle Options", vopts, "Speedometer, repair, performance, indestructible, paint.")
@@ -112,6 +114,7 @@ void uiMain() {
             firstperson::tick(now);
             selftest::tick(now);
             mandy::tick(now);
+            protagonist::tick(now);
             npc::drawHud();
             freecam::drawHud();
             noclip::drawHud();

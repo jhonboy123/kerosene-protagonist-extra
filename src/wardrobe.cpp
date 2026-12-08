@@ -8,6 +8,7 @@
 #include "kerosene.h"
 #include "wardrobe_look.h"
 #include "wardrobe_presets.h"
+#include <iterator>
 #include <map>
 #include <set>
 
@@ -17,6 +18,7 @@ struct CatCategory { const char* name; int group; };  // group 0 clothing, 1 hai
 struct CatItem { uint32_t id; uint16_t cat; uint16_t name, variant; uint8_t gender; };  // gender 0 any, 1 male, 2 female
 #include "wardrobe_catalog.inc"
 }  // namespace
+
 }  // namespace wardrobe
 
 namespace wardrobe {
@@ -197,11 +199,11 @@ struct Remembered {
 std::map<std::pair<uint64_t,uint64_t>, Remembered> originals;
 Snapshot checkpoint;
 bool onlyOwned = false, bothGenders = false;
-int category = 0, categoryMenu, bundleMenu, rawMenu, presetMenu, modelMenu, variantMenu, page = 0;
+int category = 0, categoryMenu, bundleMenu, otherBundleMenu, rawMenu, presetMenu, modelMenu, variantMenu, page = 0;
 uint32_t selectedOutfit = 0;
 uint64_t selectedModel = 0;
 uint64_t indexedModel = 0;
-Ids bundleIds, rawIds, presetIds;
+Ids bundleIds, otherBundleIds, rawIds, presetIds;
 size_t bundleCount = 0;
 
 Remembered& remember(const Snapshot& s) {
@@ -254,14 +256,14 @@ void mergeLayer(Kits& target,ForcedLayer& layer,bool newOutfit) {
     wardrobeLook::replaceCategory(target,layer.piece);
 }
 bool commit(const Snapshot& s, const Kits& dest, const std::string& name, bool notify = true,
-            uint32_t newGarment=0,bool newOutfit=false) {
+            const Ids& requestedPieces={},bool newOutfit=false) {
     auto& history=remember(s);
     auto chest=history.chest,groin=history.groin;
     Kits target=dest,optional;
     mergeLayer(target,chest,newOutfit);
     mergeLayer(target,groin,newOutfit);
-    if(newGarment)for(const auto& item:target) {
-        if(item.id!=newGarment && isClothing(s.model,item) &&
+    if(!requestedPieces.empty())for(const auto& item:target) {
+        if(std::find(requestedPieces.begin(),requestedPieces.end(),item.id)==requestedPieces.end() && isClothing(s.model,item) &&
            std::any_of(s.kits.begin(),s.kits.end(),[&](const Kit& k){return k.packed()==item.packed();}))
             optional.push_back(item);
     }
@@ -325,21 +327,53 @@ bool kitFor(const Snapshot& s, uint32_t id, Kit& kit) {
     }
     return false;
 }
-bool bundleTarget(const Snapshot& s, uint32_t id, Kits& target, bool namedPreset=false) {
+enum class BundleUse { Piece, GameOutfit, PedPreset };
+
+std::set<uint32_t> clothingSlots(const Snapshot& s) {
+    std::set<uint32_t> slots;
+    for(const auto& k:s.kits)if(k.category && isClothing(s.model,k))slots.insert(k.category);
+    return slots;
+}
+
+bool outfitGarment(uint64_t model,const Kit& k,const std::set<uint32_t>& wornSlots) {
+    if(wardrobeLook::protagonistBodySlot(k.category) || wardrobeLook::mirrorSlot(k.category) || wardrobeLook::isBody(model,k))return false;
+    return isClothing(model,k) || wornSlots.count(k.category);
+}
+
+bool bundleTarget(const Snapshot& s, uint32_t id, Kits& target, BundleUse use=BundleUse::Piece,Ids* requested=nullptr,uint64_t author=0) {
     std::vector<uint64_t> packed;
-    if (!(namedPreset ? presets::resolvePreset(id,s.model,packed) : presets::resolve(id,s.model,packed)) || packed.empty()) return false;
+    if(use==BundleUse::PedPreset)presets::resolvePreset(id,s.model,packed);
+    else presets::resolve(id,s.model,packed);
+    if(packed.empty() && author) {
+        Kits definition;
+        if(wardrobeLook::modelOutfit(author,id,definition))
+            for(const auto& part:definition)packed.push_back(part.packed());
+    }
+    if(packed.empty())return false;
     Kits replacements;
     std::set<uint32_t> categories;
     for (auto v : packed) {
         auto k = wardrobeLook::unpack(v);
         if (!k.id) return false;
+        if(requested)requested->push_back(k.id);
         categories.insert(k.category);
         if (std::none_of(replacements.begin(),replacements.end(),[&](const Kit& p){return p.id == k.id;}))
             replacements.push_back(k);
     }
     target = s.kits;
-    // Bundles can be partial looks (e.g. just a jacket). Preserve every slot
-    // they do not supply, including the character's physique.
+    const auto* entry=catalog(id);
+    if(use==BundleUse::GameOutfit && (!entry || !kCats[entry->cat].group)) {
+        const auto wornSlots=clothingSlots(s);
+        const auto wearable=[&](const Kit& k){return outfitGarment(s.model,k,wornSlots);};
+        if(std::any_of(replacements.begin(),replacements.end(),wearable)) {
+            // Build the entire look before the single verified wear. This also
+            // works on the first selection after a reload or a native wardrobe edit.
+            target.erase(std::remove_if(target.begin(),target.end(),wearable),target.end());
+            std::copy_if(replacements.begin(),replacements.end(),std::back_inserter(target),wearable);
+            return true;
+        }
+    }
+    // A cosmetic set or an individually equipped shop piece edits its own slots.
     target.erase(std::remove_if(target.begin(),target.end(),[&](const Kit& k){
         return (k.category && categories.count(k.category)) ||
             std::any_of(replacements.begin(),replacements.end(),[&](const Kit& p){ return p.id == k.id; });
@@ -347,9 +381,21 @@ bool bundleTarget(const Snapshot& s, uint32_t id, Kits& target, bool namedPreset
     target.insert(target.end(),replacements.begin(),replacements.end());
     return true;
 }
-bool applyBundle(const Snapshot& s,uint32_t id,bool quiet = false) {
+bool applyBundle(const Snapshot& s,uint32_t id,BundleUse use,bool quiet = false) {
     Kits target;
-    bool ok = bundleTarget(s,id,target) && commit(s,target,util::fmt("Outfit %08X",id),!quiet);
+    Ids requested;
+    const auto* entry=catalog(id);
+    const bool cosmetics=entry && kCats[entry->cat].group==1;
+    bool resolved=bundleTarget(s,id,target,use,&requested);
+    wardrobeLook::AppearanceSource source;
+    if(!resolved && use==BundleUse::GameOutfit) {
+        const auto author=wardrobeLook::findOutfitSource(id,{}).model;
+        if(author && source.open(author,s) && wardrobeLook::isCurrent(s)){
+            requested.clear();
+            resolved=bundleTarget(s,id,target,use,&requested,author);
+        }
+    }
+    bool ok = resolved && protagonist::keepBodyForOutfit(s,target,cosmetics) && commit(s,target,util::fmt("Outfit %08X",id),!quiet,requested);
     util::log("qa wardrobe preset model=%016llX id=%08X result=%s",s.model,id,ok?"verified":"failed");
     if (!ok && target.empty() && !quiet) util::notify("No pieces for this model in outfit %08X",id);
     return ok;
@@ -364,12 +410,12 @@ bool piece(const Snapshot& s, uint32_t id, bool on) {
     }
     if (where != target.end()) {util::notify("Already wearing %s",itemName(id).c_str());return true;}
     if (const auto* c = catalog(id); c && !strcmp(kCats[c->cat].name,"Outfits & Uniforms")) {
-        if (bundleTarget(s,id,target)) return applyBundle(s,id);
+        if (bundleTarget(s,id,target)) return applyBundle(s,id,BundleUse::GameOutfit);
     }
     Kit k;
-    if (!kitFor(s,id,k)) return applyBundle(s,id);
+    if (!kitFor(s,id,k)) return applyBundle(s,id,BundleUse::Piece);
     wardrobeLook::replaceCategory(target,k);
-    return commit(s,target,itemName(id),true,isClothing(s.model,k)?id:0);
+    return commit(s,target,itemName(id),true,isClothing(s.model,k)?Ids{id}:Ids{});
 }
 void shopPiece(const Snapshot& s,uint32_t id,bool on) {
     if (!piece(s,id,on)) return;
@@ -606,25 +652,40 @@ void paginate(ui::Menu& m,int id,const Ids& ids,const std::function<std::string(
 }
 bool indexBundles(const Actor& actor) {
     if (indexedModel == actor.model && indexedModel) return true;
-    Ids candidates, local, result;
+    Ids candidates, local, outfits, others;
     if (!presets::bundles(candidates)) return false;
     presets::modelLooks(actor.model,local);
     candidates.insert(candidates.end(),local.begin(),local.end());
     for (const auto& c:kItems) if (!strcmp(kCats[c.cat].name,"Outfits & Uniforms")) candidates.push_back(c.id);
     std::sort(candidates.begin(),candidates.end());
     candidates.erase(std::unique(candidates.begin(),candidates.end()),candidates.end());
+    Snapshot current; std::string why;
+    if(!capture(current,why) || current.ped!=actor.ped || current.model!=actor.model)return false;
+    const auto wornSlots=clothingSlots(current);
+    std::map<uint32_t,bool> knownGarments;
+    const auto isWearable=[&](uint64_t raw){
+        const auto id=uint32_t(raw);
+        auto found=knownGarments.find(id);
+        if(found!=knownGarments.end())return found->second;
+        return knownGarments[id]=outfitGarment(actor.model,wardrobeLook::unpack(raw),wornSlots);
+    };
     std::vector<uint64_t> packed;
     for (size_t i=0;i<candidates.size();++i) {
         if (i%64==0) { WAIT(0); if (!actor.current()) return false; }
-        if (presets::resolve(candidates[i],actor.model,packed) && !packed.empty()) result.push_back(candidates[i]);
+        const auto id=candidates[i];
+        if(!presets::resolve(id,actor.model,packed) || packed.empty())continue;
+        const auto* entry=catalog(id);
+        const bool outfit=(!entry || !kCats[entry->cat].group) && std::any_of(packed.begin(),packed.end(),isWearable);
+        (outfit?outfits:others).push_back(id);
     }
-    indexedModel=actor.model; bundleCount=candidates.size(); bundleIds=std::move(result);
+    indexedModel=actor.model; bundleCount=candidates.size(); bundleIds=std::move(outfits); otherBundleIds=std::move(others);
     return true;
 }
 void pedPreset(const Snapshot& s,uint32_t id) {
     Kits target;
-    if (bundleTarget(s,id,target,true)) {
-        commit(s,target,util::fmt("Ped preset %08X",id));
+    Ids requested;
+    if (bundleTarget(s,id,target,BundleUse::PedPreset,&requested)) {
+        if(protagonist::keepBodyForOutfit(s,target))commit(s,target,util::fmt("Ped preset %08X",id),true,requested);
         return;
     }
     const uint32_t previous=vh::invoke<uint32_t>(0xC876053467457493ull,s.ped);
@@ -643,12 +704,15 @@ void pedPreset(const Snapshot& s,uint32_t id) {
 bool applyModelLook(const Snapshot& s,uint32_t id,size_t variant,bool quiet=false) {
     Kits target;
     bool ok=wardrobeLook::modelOutfit(s.model,id,target,variant);
+    Ids requested;
     if(ok && wardrobeLook::partialOutfit(s.model,id,variant)){
+        for(const auto& k:target)requested.push_back(k.id);
         Kits merged=s.kits;
         for(const auto& k:target)wardrobeLook::replaceCategory(merged,k);
         target=std::move(merged);
     }
-    if(ok)ok=commit(s,target,wardrobeLook::outfitName(s.model,id),!quiet,0,!wardrobeLook::partialOutfit(s.model,id,variant));
+    if(ok && !protagonist::keepBodyForOutfit(s,target)){if(!quiet)util::notify("Wait for the protagonist body to finish loading");return false;}
+    if(ok)ok=commit(s,target,wardrobeLook::outfitName(s.model,id),!quiet,requested,!wardrobeLook::partialOutfit(s.model,id,variant));
     util::log("qa wardrobe authored model=%016llX id=%08X variant=%zu result=%s",s.model,id,variant,ok?"verified":"failed");
     return ok;
 }
@@ -666,21 +730,30 @@ void logSnapshot(const Snapshot& s) {
 }
 void logCatalog(const Snapshot& s) {
     if (!indexBundles({s.ped,s.model})) return util::log("qa wardrobe unable to read the outfit catalog");
+    Ids compatible;
+    std::merge(bundleIds.begin(),bundleIds.end(),otherBundleIds.begin(),otherBundleIds.end(),std::back_inserter(compatible));
     std::string part;
-    for (size_t i=0;i<bundleIds.size();++i) {
-        part+=util::fmt("%s%08X",part.empty()?"":",",bundleIds[i]);
-        if (i%60==59 || i+1==bundleIds.size()) {
+    for (size_t i=0;i<compatible.size();++i) {
+        part+=util::fmt("%s%08X",part.empty()?"":",",compatible[i]);
+        if (i%60==59 || i+1==compatible.size()) {
             util::log("qa wardrobe presets model=%016llX total=%zu compatible=%s",s.model,bundleCount,part.c_str());
             part.clear();
         }
     }
-    if (bundleIds.empty()) util::log("qa wardrobe presets model=%016llX total=%zu compatible=",s.model,bundleCount);
-    util::log("qa wardrobe presets-end model=%016llX total=%zu compatible=%zu",s.model,bundleCount,bundleIds.size());
+    if (compatible.empty()) util::log("qa wardrobe presets model=%016llX total=%zu compatible=",s.model,bundleCount);
+    util::log("qa wardrobe presets-end model=%016llX total=%zu compatible=%zu",s.model,bundleCount,compatible.size());
     Ids looks;
     presets::pieces(rawIds); presets::catalog(presetIds); presets::modelLooks(s.model,looks);
     util::log("wardrobe database: %zu piece IDs, %zu ped presets, %zu model looks",rawIds.size(),presetIds.size(),looks.size());
 }
 }  // namespace
+
+bool isCatalogGarment(uint32_t id) {
+    const auto* entry=catalog(id);
+    if(!entry)return false;
+    const auto& cat=kCats[entry->cat];
+    return !cat.group && strcmp(cat.name,"Other") && strcmp(cat.name,"Outfits & Uniforms");
+}
 
 void savedLookApplied(const Snapshot& before) {
     auto& h=remember(before);
@@ -767,7 +840,7 @@ void diagnostic(const std::string& command, uint32_t id, uint32_t variant) {
     static Snapshot routeOriginal;
     if (command=="wdump") logSnapshot(s);
     else if (command=="wpresets") logCatalog(s);
-    else if (command=="wpreset") applyBundle(s,id,true);
+    else if (command=="wpreset") applyBundle(s,id,BundleUse::GameOutfit,true);
     else if (command=="wauthored") {
         Ids ids;
         wardrobeLook::modelOutfits(s.model,ids);
@@ -807,26 +880,16 @@ void diagnostic(const std::string& command, uint32_t id, uint32_t variant) {
     else if (command=="wbody") restoreBody(s);
     else if (command=="wstrip") takeAll(s);
 }
-int buildMenu() {
-    int menu=ui::create("Wardrobe","wardrobe");
-    int wearing=ui::create("Wearing Now","wardrobe_wearing");
-    int removed=ui::create("Recently Removed","wardrobe_removed");
-    int clothing=ui::create("Clothing","wardrobe_clothing");
-    int body=ui::create("Hair & Body","wardrobe_body");
-    int slots=ui::create("Saved Outfits","wardrobe_outfits");
-    categoryMenu=ui::create("Category","wardrobe_category");
-    modelMenu=ui::create("Model Outfits","wardrobe_model_outfits");
-    variantMenu=ui::create("Outfit Variants","wardrobe_outfit_variants");
-    bundleMenu=ui::create("Game Outfit Bundles","wardrobe_game_outfits");
-    presetMenu=ui::create("Ped Presets","wardrobe_ped_presets");
-    rawMenu=ui::create("All Game Kits","wardrobe_kits");
-    auto resetPage=[] {page=0;};
-    ui::get(menu).rebuild=[=](ui::Menu& m) {
-        Snapshot s; std::string why;
-        m.info("Current Model","Wardrobe follows the character you control.",[]{return peds::nameOf(active().model);});
-        if (!capture(s,why)) {m.info("Appearance unavailable",why);modelVariants(m,active());return;}
-        Actor actor{s.ped,s.model};
-        m.link("Wearing Now",wearing,"Select a rendered piece to remove it.").val([n=s.kits.size()]{return util::fmt("%zu",n);});
+int buildNsfwMenu() {
+    const int menu = ui::create("NSFW", "wardrobe");
+    ui::get(menu).rebuild = [](ui::Menu& m) {
+        Snapshot s;
+        std::string why;
+        if (!capture(s, why)) {
+            m.info("Appearance unavailable", why);
+            return;
+        }
+        Actor actor{s.ped, s.model};
         m.action("Take Off Everything","Remove detachable clothing and accessories. A female model with an empty nipple slot gets Force Lucia Nipples.",[actor]{post("Taking off clothes",actor,takeAll);});
         m.action("Restore Body Parts","Restore missing body components from this model's own look. Keep clothing and physique.",[actor]{post("Restoring body parts",actor,restoreBody);});
         const auto* genital=equippedIn(s.kits,wardrobeLook::genitals);
@@ -843,12 +906,39 @@ int buildMenu() {
             if(id==vickiNipples)customSelector(m,s,actor,wardrobeLook::nipples);
             if(id==jasonGenitals)customSelector(m,s,actor,wardrobeLook::genitals);
         }
+    };
+    return menu;
+}
+
+int buildMenu(int nsfwMenu) {
+    int menu=ui::create("Wardrobe","wardrobe");
+    int wearing=ui::create("Wearing Now","wardrobe_wearing");
+    int removed=ui::create("Recently Removed","wardrobe_removed");
+    int clothing=ui::create("Clothing","wardrobe_clothing");
+    int body=ui::create("Hair & Body","wardrobe_body");
+    int slots=ui::create("Saved Outfits","wardrobe_outfits");
+    categoryMenu=ui::create("Category","wardrobe_category");
+    modelMenu=ui::create("Model Outfits","wardrobe_model_outfits");
+    variantMenu=ui::create("Outfit Variants","wardrobe_outfit_variants");
+    bundleMenu=ui::create("Game Outfit Bundles","wardrobe_game_outfits");
+    otherBundleMenu=ui::create("Other Game Bundles","wardrobe_other_bundles");
+    presetMenu=ui::create("Ped Presets","wardrobe_ped_presets");
+    rawMenu=ui::create("All Game Kits","wardrobe_kits");
+    auto resetPage=[] {page=0;};
+    ui::get(menu).rebuild=[=](ui::Menu& m) {
+        Snapshot s; std::string why;
+        m.info("Current Model","Wardrobe follows the character you control.",[]{return peds::nameOf(active().model);});
+        if (!capture(s,why)) {m.info("Appearance unavailable",why);modelVariants(m,active());return;}
+        Actor actor{s.ped,s.model};
+        m.link("Wearing Now",wearing,"Select a rendered piece to remove it.").val([n=s.kits.size()]{return util::fmt("%zu",n);});
+        m.link("NSFW",nsfwMenu,"Nudity and intimate body components.");
         m.link("Recently Removed",removed,"Put a piece back in its previous wear state.");
         m.action("Restore Original Outfit","Restore the full look captured for this actor.",[actor]{post("Restoring outfit",actor,restore);});
         m.link("Model Outfits",modelMenu,"Outfits and variants supplied for this exact character model.",resetPage);
         m.link("Clothing",clothing,"Browse named clothing by category.").link("Hair & Body",body,"Browse cosmetic items.");
         m.link("Outfits",slots,"Save or load exact looks for the current model.");
-        m.link("Game Outfit Bundles",bundleMenu,"Browse game-wide bundles. The selected model can reject their pieces.",resetPage);
+        m.link("Game Outfit Bundles",bundleMenu,"Replace worn clothing and accessories with the selected outfit.",resetPage);
+        m.link("Other Game Bundles",otherBundleMenu,"Cosmetic and component sets without identified clothing for this model.",resetPage);
         m.link("Ped Presets",presetMenu,"Named game preset IDs. Availability depends on the model.",resetPage);
         m.link("All Game Kits",rawMenu,"Search the loaded kit registry, including pieces outside the shops.",resetPage);
         int male=0;
@@ -942,16 +1032,20 @@ int buildMenu() {
             bool on=std::none_of(current.kits.begin(),current.kits.end(),[id](const Kit& k){return k.id==id;});shopPiece(current,id,on);
         });});
     };
-    ui::get(bundleMenu).rebuild=[](ui::Menu& m){
+    const auto buildBundles=[](ui::Menu& m,int menu,bool outfits){
         Actor actor=active();
         if(indexedModel!=actor.model || !indexedModel){
             m.info("Reading game outfits","Reading this character model's outfit definitions.");
             jobs::post("Indexing game outfits",[actor]{if(actor.current() && indexBundles(actor))ui::refresh();});
             return;
         }
-        paginate(m,bundleMenu,bundleIds,[](uint32_t id){return catalog(id)?itemName(id):util::fmt("Outfit %08X",id);},
-            [actor](uint32_t id){post("Applying game outfit",actor,[id](const Snapshot& s){applyBundle(s,id);});});
+        paginate(m,menu,outfits?bundleIds:otherBundleIds,[outfits](uint32_t id){return catalog(id)?itemName(id):util::fmt(outfits?"Outfit %08X":"Set %08X",id);},
+            [actor,outfits](uint32_t id){post(outfits?"Applying game outfit":"Applying component set",actor,[id,outfits](const Snapshot& s){
+                applyBundle(s,id,outfits?BundleUse::GameOutfit:BundleUse::Piece);
+            });});
     };
+    ui::get(bundleMenu).rebuild=[buildBundles](ui::Menu& m){buildBundles(m,bundleMenu,true);};
+    ui::get(otherBundleMenu).rebuild=[buildBundles](ui::Menu& m){buildBundles(m,otherBundleMenu,false);};
     ui::get(presetMenu).rebuild=[](ui::Menu& m){
         Actor actor=active(); presets::catalog(presetIds);
         paginate(m,presetMenu,presetIds,[](uint32_t id){return util::fmt("Preset %08X",id);},

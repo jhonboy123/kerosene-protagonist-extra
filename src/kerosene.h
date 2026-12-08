@@ -55,6 +55,8 @@ namespace physique {
 enum class Axis { Fat, Muscle };
 int buildMenu(Axis axis);
 void change(Axis axis, int level);
+uint64_t luciaFitnessShape(uint64_t original, int muscle, int fat);
+std::vector<int> luciaLevels(uint64_t original, Axis axis, int other);
 void inspect();
 }
 
@@ -127,11 +129,22 @@ void wardrobeChanged(Ped actor);
 uint32_t ownerOf(Ped actor);
 bool choose(uint32_t owner, Ped actor, uint64_t model, const std::function<bool(Ped)>& prepare);
 bool restore();
+bool hasLuciaSkin();
 void tick(double now);
 }
 namespace mandy {
+void loadLegacy();
+void tick(double now);
+bool handOverLucia(Ped actor);
+}
+namespace protagonist {
+int activeBody();
+int fitnessLevel(int body,physique::Axis axis);
+std::vector<int> fitnessOptions(int body,physique::Axis axis);
+void changeFitness(int body,physique::Axis axis,int level);
 int buildMenu();
 void tick(double now);
+bool inUse();
 }
 
 // ============================================================================================
@@ -150,7 +163,7 @@ void runBoost(const Ped& p, float mult);  // Run Speed, every frame
 State& state();
 void applyOffs(const State& before);  // switch off, once, what was on in `before` but is off now
 bool walletRecord(uint64_t guid[2], uint32_t* qty);  // story wallet (read only): its GUID and the cash it holds
-int buildMenu();
+int buildMenu(int nsfwMenu);
 void tick(double now);
 void reset();
 }  // namespace player
@@ -336,7 +349,8 @@ struct Contents { int inv = -1; uint32_t characterSlot = 0; int male = -1; uint6
 int inventoryOf(const Ped& p);                                        // -1: not a story character
 bool load(const Ped& p, Contents* out, std::string* why, int who = -1); // what a story character owns and wears (who: 1 Jason, 0 Lucia)
 int equip(int inv, const uint64_t guid[2], bool on, uint32_t reason = 0);                  // put on / take off an owned item
-int buildMenu();
+int buildNsfwMenu();
+int buildMenu(int nsfwMenu);
 void tick(double now);
 void testWear(uint32_t id, bool on = true);  // lab: the menu's wear path
 void testTakeAll();

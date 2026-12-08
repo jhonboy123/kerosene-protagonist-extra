@@ -13,11 +13,28 @@ struct Snapshot {
     Kits kits;
 };
 
+struct AppearanceSource {
+    Ped ped{};
+    AppearanceSource()=default;
+    AppearanceSource(const AppearanceSource&)=delete;
+    AppearanceSource& operator=(const AppearanceSource&)=delete;
+    ~AppearanceSource();
+    bool open(uint64_t model,const Snapshot& actor);
+};
+
 // Reads the active ped's rendered kits. A successful empty result is a real
 // empty list; an unavailable render description returns false.
 bool read(Snapshot& result, std::string& why);
 bool captureModelOutfit(Ped actor, Kits& kits);
 bool transferLook(Ped actor, Ped source, const Kits& kits, std::string& why);
+bool protagonistBodySlot(uint32_t slot);
+bool groomingSlot(uint32_t slot);
+bool mirrorSlot(uint32_t slot);
+bool regionalShapeSlot(uint32_t slot);
+bool fitProtagonistBody(const Snapshot& before,uint64_t donorModel,uint32_t preset,Kits& body,
+                        const std::function<bool()>& current,std::string& why,uint64_t fitnessShape=0);
+bool fitWardrobePreview(Ped ped,uint64_t model,uint32_t preset,Kits body,
+                        const std::function<bool()>& current,std::string& why);
 std::string encodeOutfit(const Kits& kits);
 bool decodeOutfit(const std::string& encoded, Kits& kits);
 bool dressModel(Ped actor, uint64_t model, const Kits& kits, std::string& why);
@@ -34,6 +51,9 @@ bool same(const Kits& left, const Kits& right);
 bool coversGroin(const Snapshot& actor,const Kits& items);
 // Worker fiber only. Rejects stale snapshots and verifies the actual result.
 bool apply(const Snapshot& before, const Kits& target, std::string& why,bool useCompleteOutfit=false,const Kits& optionalClothes={});
+bool restoreStoryOutfit(const Snapshot& before,const Kits& lastWorn,uint32_t preset,std::string& why);
+void primeStoryOutfit(Ped actor,uint64_t model,uint64_t revision,const Kits& wanted,double now,Ped appearanceSource={});
+void clearPreparedStoryOutfit();
 Kit unpack(uint64_t packed);
 void replaceCategory(Kits& items, const Kit& piece);
 
@@ -43,6 +63,8 @@ void registerClothingCategory(uint32_t category, const char* label);
 bool clothingCategory(uint32_t category);
 const char* categoryName(uint32_t category);
 uint32_t coveringOutfit(uint64_t model,const Kits& target);
+struct OutfitSource { uint64_t model=0; uint32_t outfit=0; };
+OutfitSource findOutfitSource(uint32_t outfit,const std::vector<uint32_t>& pieces);
 bool isBody(uint64_t model,const Kit& piece);
 bool isGarment(uint64_t model,const Kit& piece);
 bool partialOutfit(uint64_t model,uint32_t id,size_t index);
@@ -53,7 +75,11 @@ std::string pieceName(uint64_t model,uint32_t id);
 std::string outfitName(uint64_t model,uint32_t outfit);
 Kits missingBodyParts(const Snapshot& current,const Kits& original,const Kits& removed);
 }
+namespace protagonist {
+bool keepBodyForOutfit(const wardrobeLook::Snapshot& actor,wardrobeLook::Kits& pieces,bool cosmetics=false);
+}
 namespace wardrobe {
+bool isCatalogGarment(uint32_t id);
 void testLayers(const wardrobeLook::Snapshot& start);
 void testCompatibility(const wardrobeLook::Snapshot& start);
 void savedLookApplied(const wardrobeLook::Snapshot& before);

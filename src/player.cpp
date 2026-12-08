@@ -360,8 +360,11 @@ void reset() {
     applyOffs(before);
 }
 
-int buildMenu() {
+int buildMenu(int nsfwMenu) {
     int id = ui::create("Player", "player");
+    const int policeMenu = ui::create("Police", "player");
+    const int moneyMenu = ui::create("Money", "player");
+    const int movementMenu = ui::create("Movement & Camera", "player");
     int bodyFatMenu = physique::buildMenu(physique::Axis::Fat);
     int muscleMenu = physique::buildMenu(physique::Axis::Muscle);
     int profileMenu = ui::create("Criminal Profile", "player_criminal_profile");
@@ -384,10 +387,26 @@ int buildMenu() {
         .toggle("God Mode", &S.god, "Invincible and immune to damage. Re-applied every half second, because the game's scripts reset it.",
                 changed(&State::god))
         .toggle("Invisible", &S.invisible, "Hides your character.", changed(&State::invisible))
-        .toggle("Freeze Player", &S.freeze, "Locks your character in place.", changed(&State::freeze));
-    noclip::toggleRow(ui::get(id));
-    firstperson::rows(ui::get(id));
-    ui::get(id)
+        .action("Heal & Restore Vitals", "Full health and all six vitals.", [] { heal(); util::notify("Healed"); })
+        .toggle("Infinite Focus", &S.infiniteFocus, "Keeps the Focus meter full. Use your normal Focus control to activate it.")
+        .link("Police", policeMenu, "Wanted stars, police reactions and your criminal profile.")
+        .link("Money", moneyMenu, "Cash in your wallet and your BuckMe balance.")
+        .link("Movement & Camera", movementMenu, "Movement, stamina, noclip and first-person controls.")
+        .link("Body Fat", bodyFatMenu, "Change Jason's or Lucia's visible body shape.")
+        .link("Muscle", muscleMenu, "Change muscle definition while keeping body fat and clothing.")
+        .action("Bring Other Protagonist", "Brings your story partner. If the story keeps them hidden, summons a companion with their appearance.", bringOtherProtagonist)
+        .link("NSFW", nsfwMenu, "Nudity and intimate body components.");
+
+    ui::get(movementMenu)
+        .toggle("Freeze Player", &S.freeze, "Locks your character in place.", changed(&State::freeze))
+        .real("Run Speed", &S.runSpeed, 1.0f, 1.5f, 0.05f, "%.2fx", "Faster walking, running and sprinting on foot. GTA VI drives on-foot speed from animation and ignores move rates above 1.15, so the gain tops out around +15-20%.",
+              [] { if (std::fabs(S.runSpeed - 1.f) <= 0.001f) PED::SET_PED_MOVE_RATE_OVERRIDE(game::me(), 1.0f); })
+        .toggle("No Ragdoll", &S.noRagdoll, "You don't fall over when hit.", changed(&State::noRagdoll))
+        .toggle("Unlimited Stamina", &S.stamina, "Sprint forever.");
+    noclip::toggleRow(ui::get(movementMenu));
+    firstperson::rows(ui::get(movementMenu));
+
+    ui::get(policeMenu)
         .toggle("Police Ignore You", &S.policeIgnore, "Police won't react to you.", changed(&State::policeIgnore))
         .toggle("Everyone Ignores You", &S.everyoneIgnore, "No ped reacts to you.", changed(&State::everyoneIgnore))
         .toggle("Never Wanted", &S.neverWanted, "Keeps your wanted level at zero and the cap at 0 stars.", changed(&State::neverWanted))
@@ -400,6 +419,9 @@ int buildMenu() {
             setWanted(S.wanted);
             util::notify("Wanted level %d", PLAYER::GET_PLAYER_WANTED_LEVEL(game::me()));
         })
+        .link("Criminal Profile", profileMenu, "View both protagonists' ranks and change the active character's rank.");
+
+    ui::get(moneyMenu)
         .info("Cash", "Your story character's wallet as the game's inventory reports it, refreshed twice a second. Add Cash and Set Cash "
               "below change it. n/a while it can't be read.", cashText).exp()
         .list("Cash Amount", &g_cashIdx, cashLabels(), "The amount Add Cash adds, or Set Cash sets your wallet to. GTA VI caps pocket cash at $20,000 per character: above that, shops reject your purchases.").exp();
@@ -410,34 +432,23 @@ int buildMenu() {
                            "purchase or when you open a shop. The wallet holds at most $20,000 (the game's own limit; shops take cash for purchases up to $1,000 "
                            "and charge bigger ones to your BuckMe account). Needs at least $1 in your wallet first (the game removes an empty cash item). "
                            "Works through the game's inventory code on game build 1.0.2.1 only.";
-        ui::get(id)
+        ui::get(moneyMenu)
             .action("Add Cash", ok ? std::string("Adds the Cash Amount to your wallet.") + tail : "Not available: " + why + ".", [] { cashChange(false); });
-        if (ok) ui::get(id).exp(); else ui::get(id).na();
-        ui::get(id)
+        if (ok) ui::get(moneyMenu).exp(); else ui::get(moneyMenu).na();
+        ui::get(moneyMenu)
             .action("Set Cash", ok ? std::string("Sets your wallet to exactly the Cash Amount.") + tail : "Not available: " + why + ".", [] { cashChange(true); });
-        if (ok) ui::get(id).exp(); else ui::get(id).na();
+        if (ok) ui::get(moneyMenu).exp(); else ui::get(moneyMenu).na();
         const char* buckTail = " Your bank balance is BuckMe plus any savings account; Add raises BuckMe. The row above shows the new balance at once; the "
                                "game's bank screens catch up when you open them. At most $999,999,999. Works through the game's inventory code on game build 1.0.2.1 only.";
-        ui::get(id)
+        ui::get(moneyMenu)
             .info("BuckMe", "Your bank balance as the game counts it (BuckMe plus any savings account), refreshed once a second. n/a while it can't be read.", buckText).exp()
             .list("BuckMe Amount", &g_buckIdx, buckLabels(), "The amount Add BuckMe adds to your BuckMe balance.").exp()
             .action("Add BuckMe", ok ? std::string("Adds the BuckMe Amount to your BuckMe balance.") + buckTail : "Not available: " + why + ".", [] { buckChange(false); });
-        if (ok) ui::get(id).exp(); else ui::get(id).na();
-        ui::get(id)
+        if (ok) ui::get(moneyMenu).exp(); else ui::get(moneyMenu).na();
+        ui::get(moneyMenu)
             .action("Set BuckMe", "Not available yet: setting the BuckMe balance doesn't work reliably, so it's switched off. Use Add BuckMe.", [] {})
             .na();
     }
-    ui::get(id)
-        .action("Heal & Restore Vitals", "Full health and all six vitals.", [] { heal(); util::notify("Healed"); })
-        .real("Run Speed", &S.runSpeed, 1.0f, 1.5f, 0.05f, "%.2fx", "Faster walking, running and sprinting on foot. GTA VI drives on-foot speed from animation and ignores move rates above 1.15, so the gain tops out around +15-20%.",
-              [] { if (std::fabs(S.runSpeed - 1.f) <= 0.001f) PED::SET_PED_MOVE_RATE_OVERRIDE(game::me(), 1.0f); })
-        .toggle("No Ragdoll", &S.noRagdoll, "You don't fall over when hit.", changed(&State::noRagdoll))
-        .toggle("Unlimited Stamina", &S.stamina, "Sprint forever.")
-        .toggle("Infinite Focus", &S.infiniteFocus, "Keeps the Focus meter full. Use your normal Focus control to activate it.")
-        .link("Body Fat", bodyFatMenu, "Change Jason's or Lucia's visible body shape.")
-        .link("Muscle", muscleMenu, "Change muscle definition while keeping body fat and clothing.")
-        .link("Criminal Profile", profileMenu, "View both protagonists' ranks and change the active character's rank.")
-        .action("Bring Other Protagonist", "Brings your story partner. If the story keeps them hidden, summons a companion with their appearance.", bringOtherProtagonist);
     return id;
 }
 

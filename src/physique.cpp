@@ -97,7 +97,7 @@ std::vector<Shape> shapes(uint32_t owner) {
             if (auto kit = shapeFor(owner, m, f)) result.push_back({kit, m, f});
     return result;
 }
-Shape identify(uint32_t owner, const std::vector<Shape>& table, uint64_t kit) {
+Shape identify(uint32_t owner, const std::vector<Shape>& table, uint64_t kit, bool allowStoryFallback=false) {
     const auto& last = baselines[owner == kLucia].applied;
     if (kit && kit == last.kit) return last;
     // The title reuses certain meshes for multiple muscle/fat combinations.
@@ -107,12 +107,12 @@ Shape identify(uint32_t owner, const std::vector<Shape>& table, uint64_t kit) {
     int preferredMuscle = strength(owner);
     Shape best{kit};
     int bestScore = INT_MAX;
-    for (auto row : table) if (row.kit == kit) {
+    for (auto row : table) if (row.kit == kit || allowStoryFallback) {
         int found = 0;
         auto ptr = vh::invoke<uintptr_t>(0x2F989D7004B07C3Full, owner, row.muscle, row.fat, &found);
         FitnessEntry e{};
         if (!found || !readBytes(ptr, &e, sizeof(e))) continue;
-        int score = 1000 * std::abs(row.muscle - preferredMuscle) + std::abs(e.fatValue - fat);
+        int score = (row.kit == kit ? 0 : 100000) + 1000 * std::abs(row.muscle - preferredMuscle) + std::abs(e.fatValue - fat);
         if (score < bestScore) { best = row; bestScore = score; }
     }
     return best;
@@ -142,10 +142,31 @@ std::vector<uint64_t> otherKits(const std::vector<WornKit>& kits) {
 }
 }
 
+uint64_t luciaFitnessShape(uint64_t original, int muscle, int fat) {
+    if (muscle < 0 || fat < 0) {
+        const auto baseline = identify(kLucia, shapes(kLucia), original, true);
+        if (muscle < 0) muscle = baseline.muscle;
+        if (fat < 0) fat = baseline.fat;
+    }
+    return shapeFor(kLucia, muscle, fat);
+}
+
+std::vector<int> luciaLevels(uint64_t original, Axis axis, int other) {
+    const auto table = shapes(kLucia);
+    const auto otherAxis = axis == Axis::Muscle ? Axis::Fat : Axis::Muscle;
+    if (other < 0) other = identify(kLucia, table, original, true).level(otherAxis);
+    std::vector<int> result;
+    for (const auto& shape : table)
+        if (shape.level(otherAxis) == other) result.push_back(shape.level(axis));
+    return result;
+}
+
 void change(Axis axis, int level) { // -1 restores this axis for the current protagonist
     const Ped p = game::me();
     const uint32_t owner = character(p);
     if (!owner) return util::notify("Switch to story Jason or Lucia first");
+    const int donor = protagonist::activeBody();
+    if (donor >= 0) return protagonist::changeFitness(donor, axis, level);
     const auto before = worn(p);
     const auto original = currentShape(before);
     if (!original) return util::notify("Current body shape is unavailable");
@@ -228,6 +249,36 @@ int buildMenu(Axis axis) {
     ui::get(id).rebuild = [axis, muscle](ui::Menu& menu) {
         auto owner = character(game::me());
         if (!owner) { menu.info("Switch to story Jason or Lucia", ""); return; }
+        const int donor = protagonist::activeBody();
+        if (donor >= 0) {
+            const char* name = muscle ? "Muscle" : "Body Fat";
+            const auto levels = protagonist::fitnessOptions(donor, axis);
+            const int current = protagonist::fitnessLevel(donor, axis);
+            auto& selection = muscle ? selectedMuscle : selectedFat;
+            selection = 0;
+            auto label = [muscle](int value) {
+                if (value < 0) return std::string("Original");
+                return muscle ? "Level " + std::to_string(value + 1) : kLevels.at(value);
+            };
+            std::vector<std::string> labels;
+            for (const int level : levels) {
+                if (level == current) selection = int(labels.size());
+                labels.push_back(label(level));
+            }
+            menu.info("Current", "", [donor, axis, label] {
+                return std::string(donor == 0 ? "Vicky / " : "Mandy / ") + label(protagonist::fitnessLevel(donor, axis));
+            });
+            auto submit = [donor, axis](int level) {
+                jobs::post("Updating body shape", [donor, axis, level] { protagonist::changeFitness(donor, axis, level); });
+            };
+            if (!levels.empty()) {
+                menu.list(name, &selection, labels, "Available levels for the other body setting.")
+                    .action(muscle ? "Apply Muscle" : "Apply Body Fat", "Keep the other body setting and your clothing.",
+                            [levels, muscle, submit]{ submit(levels.at(muscle ? selectedMuscle : selectedFat)); });
+            } else menu.info("No matching levels", "Body shape data is unavailable for this combination.");
+            menu.action("Restore Original", "Restore this setting and keep the other body setting.", [submit]{ submit(-1); });
+            return;
+        }
         auto table = shapes(owner);
         auto current = identify(owner, table, currentShape(worn(game::me())));
         auto& selection = muscle ? selectedMuscle : selectedFat;

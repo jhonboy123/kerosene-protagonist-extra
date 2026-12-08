@@ -109,6 +109,31 @@ bool bodySlot(uint32_t slot) {
         default: return false;
     }
 }
+OutfitSource findOutfitSource(uint32_t outfit,const std::vector<uint32_t>& pieces) {
+    if(!outfit && pieces.empty())return {};
+    const auto prefix=outfit?util::fmt("O\t%08x\t",outfit):std::string("O\t");
+    std::vector<std::string> ids;
+    for(auto piece:pieces)ids.push_back(util::fmt("%08x",piece));
+    for(const auto* file:{L"wardrobe-assets.tsv",L"wardrobe-models.tsv"}) {
+        std::ifstream in(util::dataDir()+file,std::ios::binary);
+        std::string line,model;
+        while(std::getline(in,line)) {
+            if(line.rfind("M\t",0)==0){model=line.substr(2);continue;}
+            if(model.empty() || line.rfind(prefix,0)!=0)continue;
+            if(!ids.empty()) {
+                if(line.find(ids.front())==std::string::npos)continue;
+                auto row=util::split(line,'\t');
+                if(row.size()!=4)continue;
+                const auto kits=util::split(row[3],',');
+                if(!std::all_of(ids.begin(),ids.end(),[&](const std::string& id){
+                    return std::any_of(kits.begin(),kits.end(),[&](const std::string& kit){return kit.size()==16 && kit.compare(8,8,id)==0;});
+                }))continue;
+            }
+            return {util::modelKey(model),uint32_t(strtoul(line.c_str()+2,nullptr,16))};
+        }
+    }
+    return {};
+}
 bool isBody(uint64_t key, const Kit& k) {
     auto info=pieceInfo(lookup(key),k.id);
     return bodySlot(k.category) || (info && info->kind=='B');
@@ -132,6 +157,7 @@ uint32_t coveringOutfit(uint64_t key,const Kits& target) {
 }
 bool isGarment(uint64_t key,const Kit& k) {
     if(isBody(key,k))return false;
+    if(wardrobe::isCatalogGarment(k.id))return true;
     auto info=pieceInfo(lookup(key),k.id);
     if(info && info->kind!='?')return info->kind=='G';
     return clothingCategory(k.category);
