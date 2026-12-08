@@ -2,10 +2,6 @@
 
 namespace savedModels {
 namespace {
-struct Entry {
-    uint64_t model = 0;
-    std::string outfit, name;
-};
 std::string selectedKey;
 std::wstring path() { return util::dataDir() + L"saved-models.ini"; }
 
@@ -27,7 +23,10 @@ bool writeEntry(util::Ini& file, const std::wstring& location, const std::string
 std::string add(const std::wstring& location, const Entry& entry) {
     util::Ini file;
     file.load(location);
-    size_t number = file.kv.size() + 1;
+    // Other preferences can refer to an entry. New saves must not reuse a deleted entry's small numeric key.
+    FILETIME stamp{};
+    GetSystemTimeAsFileTime(&stamp);
+    uint64_t number = (uint64_t(stamp.dwHighDateTime) << 32) | stamp.dwLowDateTime;
     std::string key;
     do { key = std::to_string(number++); } while (!file.get(key).empty());
     return writeEntry(file, location, key, entry) ? key : std::string();
@@ -86,10 +85,23 @@ void loadNow(const Entry& entry) {
 }
 }
 
-void loadKey(const std::string& key) {
+bool find(const std::string& key, Entry& entry) {
     util::Ini file;
+    return file.load(path()) && unpackEntry(file.get(key),entry);
+}
+std::vector<std::pair<std::string,Entry>> entries() {
+    util::Ini file;
+    file.load(path());
+    std::vector<std::pair<std::string,Entry>> result;
+    for (const auto& row : file.kv) {
+        Entry entry;
+        if (unpackEntry(row.second,entry)) result.emplace_back(row.first,std::move(entry));
+    }
+    return result;
+}
+void loadKey(const std::string& key) {
     Entry entry;
-    if(file.load(path()) && unpackEntry(file.get(key),entry))loadNow(entry);
+    if(find(key,entry))loadNow(entry);
 }
 
 void addToMenu(int pedsMenu) {
@@ -99,12 +111,8 @@ void addToMenu(int pedsMenu) {
     ui::get(pedsMenu).action("Save Model", "Name and save your current model and outfit.", saveNew)
         .link("Saved Models", list, "Load, update, rename or delete your saved models.");
     ui::get(list).rebuild = [details](ui::Menu& menu) {
-        util::Ini file;
-        file.load(path());
-        for (const auto& row : file.kv) {
-            Entry entry;
-            if (unpackEntry(row.second, entry))
-                menu.link(entry.name, details, peds::nameOf(entry.model), [key=row.first] { selectedKey=key; });
+        for (const auto& [key,entry] : entries()) {
+            menu.link(entry.name, details, peds::nameOf(entry.model), [id=key] { selectedKey=id; });
         }
         if (menu.items.empty()) menu.info("No saved models", "Choose Save Model in Peds to add one.");
     };

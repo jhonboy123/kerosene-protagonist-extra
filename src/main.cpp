@@ -34,7 +34,7 @@ void buildMenus() {
     ui::get(pedM).link("Animations", animsM, "Every scenario animation in the game, on you or the peds around you.");
     ui::get(home)
         .link("Player", playerM, "God mode, invisibility, noclip, first person, wanted level, cash, vitals.")
-        .link("Mandy MOD", mandyM, "Play as classic Mandy on Lucia's story profile.")
+        .link("Mandy MOD", mandyM, "Play as Mandy, Vicky or a saved model on Lucia's story profile.")
         .link("Weapons", weaponsM, "Every weapon by name, loadouts, infinite ammo, explosive rounds and gun modes.")
         .link("Vehicle Spawner", spawner, "Every vehicle in the game by category, spawn inside, despawn previous.")
         .link("Vehicle Options", vopts, "Speedometer, repair, performance, indestructible, paint.")

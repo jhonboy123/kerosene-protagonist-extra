@@ -59,6 +59,12 @@ void testCompatibility(const wardrobeLook::Snapshot& start);
 void savedLookApplied(const wardrobeLook::Snapshot& before);
 }
 namespace savedModels {
+struct Entry {
+    uint64_t model = 0;
+    std::string outfit, name;
+};
+bool find(const std::string& key, Entry& entry);
+std::vector<std::pair<std::string,Entry>> entries();
 void loadKey(const std::string& key);
 void addToMenu(int pedsMenu);
 void test(const wardrobeLook::Snapshot& actor);
