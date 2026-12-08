@@ -175,8 +175,45 @@ namespace vmods {
 struct Info { uint64_t entity = 0, vehicle = 0; uint32_t ecs = 0; uint64_t comp = 0, compC1E = 0; };
 bool inspect(const Entity& veh, Info* out);                       // false off build 1.0.2.1
 bool slot(const Info& info, uint32_t slotHash, uint32_t* out);    // the item fitted in a slot (0: none); false without a mod component
+uint32_t kit(const Info& info);                                   // its mod kit (fittedModKitHash), 0 if unknown
 }  // namespace vmods
-namespace vehicles  { int buildSpawner(); int buildOptions(); void tick(double now); }
+// Vehicle presets (vehpresets.cpp, 0.9.2): a police / taxi / news car is the plain model with one of the game's
+// police (taxi, news) presets applied, which puts it on that kit with its parts and livery.
+namespace vpresets {
+struct Setup {
+    std::string name;                 // what the menu calls it ("Police Lowline")
+    uint32_t preset = 0;              // the preset to apply
+    std::vector<uint32_t> presets;    // or the next of these each spawn (a model's police presets, or a captured car's kit)
+    std::vector<uint32_t> items;      // a captured car's parts: the one of `presets` that gives these is used
+    bool empty() const { return !preset && presets.empty(); }
+};
+bool supported();
+std::vector<uint32_t> possible(const Vehicle& v);   // the presets of the car's current kit
+std::vector<uint32_t> items(const Vehicle& v);      // the parts fitted now
+bool apply(const Vehicle& v, uint32_t preset);
+uint32_t kitOf(const Vehicle& v);                   // its mod kit (logs), 0 if unknown
+uint32_t matchParts(const Vehicle& v, const std::vector<uint32_t>& candidates, const std::vector<uint32_t>& parts);  // applies each in turn
+std::string encode(const Setup& s);                 // vehicles.txt's 4th column
+Setup decode(const std::string& text);
+}  // namespace vpresets
+// No trackers on spawned vehicles (trackers.cpp, 0.9.2): a tracker is a part from the car's factory preset. Every
+// vehicle Kerosene makes is watched: the tracker is taken off with the game's own remove-part native and checked; a
+// plain spawn that keeps it is put on one of its model's tracker-free presets. Non-blocking: UI fiber (vehicles::tick).
+namespace vtrackers {
+struct Look { bool known = false, fromItems = false; uint32_t item = 0; };  // known: the slot could be read (or a tracker was seen); item: 0 none
+Look look(const Vehicle& v);
+// fixedVersion: a police / captured version (its preset is kept: only the remove call). loud: notify how it went.
+void watch(const Vehicle& v, bool fixedVersion, const std::string& label = std::string(), bool loud = false);
+void tick(double now);
+bool& enabled();                          // Vehicle Spawner > No Trackers (on by default)
+std::string status(const Vehicle& v);     // "None", "Fitted", "?" (can't be read), "" (no vehicle)
+}  // namespace vtrackers
+namespace vehicles {
+int buildSpawner();
+int buildOptions();
+void tick(double now);
+float baseHeight(const Entity& v);
+}
 namespace peds {
 int buildMenu(int wardrobeMenu);
 void tick();
@@ -233,7 +270,37 @@ int buildMenu();
 void load();
 void rememberSpot();  // call right before a teleport of the player: Undo Last Teleport comes back here
 void undo();          // Undo Last Teleport
+void forgetLastSpot();  // the teleport didn't happen after all (you were put back): drop its undo entry
 }  // namespace bookmarks
+// Teleports that land you safely (teleport.cpp): you're held still while the spot's collision streams in, put on the
+// ground (or the water surface), and watched for a moment in case you sink through. Everything that crosses the map
+// goes through here: Locations, Teleport to Waypoint, bookmarks, Go to Coordinates, Undo Last Teleport.
+namespace teleport {
+enum class Mode {
+    Ground,  // find the ground under to.x, to.y (to.z, when above 1, is a hint of the height there)
+    Exact,   // go to exactly `to` (a spot you stood on): held there until its collision has loaded
+};
+struct Request {
+    Vector3 to{};
+    Mode mode = Mode::Ground;
+    std::string label;          // "Teleported to <label>"
+    bool heading = false;       // face headingRad on arrival
+    float headingRad = 0.f;
+    bool remember = true;       // Undo Last Teleport comes back to where you were
+    bool quiet = false;         // no "Teleported to" notification (the log line is still written)
+};
+struct Result {
+    bool ok = false;     // landed (false: nothing solid there, you were put back where you started)
+    bool water = false;  // on a water surface
+    float ground = 0.f;  // the ground found (Exact: the spot's height)
+    float z = 0.f;       // where the entity was put
+    int ms = 0;          // how long finding the ground took
+};
+bool go(const Request& r);  // posts the job; false (and says why) when it can't start
+Result land(Request r);     // the job itself: worker fiber only (waits). lab tpcheck uses it directly
+bool busy();
+void tick(double now);      // UI fiber, every frame: the watch after a landing
+}  // namespace teleport
 // Hook-side callers (game.cpp, peds.cpp) pass the hook's entity type.
 namespace bodyguards {
 inline bool isBodyguard(const Entity& e) { return isBodyguard(toHandle(e)); }

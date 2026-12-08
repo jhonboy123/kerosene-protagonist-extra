@@ -90,6 +90,7 @@ uint64_t model(Handle e);                           // the game's 64-bit model k
 bool damagedByAnyPed(Handle e);
 bool damagedBy(Handle victim, Handle attacker);
 void clearDamage(Handle e);                         // forget who last hurt it
+void shieldFrom(Handle e, uint32_t side);           // nobody in that relationship group can hurt it
 }  // namespace entity
 
 // ---- peds ------------------------------------------------------------------------------------
@@ -123,11 +124,17 @@ void standStill(Handle p);
 void leaveVehicle(Handle p);
 bool putInVehicle(Handle p, Handle vehicle, int seat);
 void registerTarget(Handle p, Handle target);       // tells a fighting ped about another enemy
+Handle currentTarget(Handle p);                     // who it is after right now (combat or the law's chase), or none
+void forgetTarget(Handle p, Handle target);         // takes target off its list of enemies
+bool facing(Handle p, Handle other, float degrees); // other is within that cone in front of it
 void clearDefensiveArea(Handle p);
 
 // Sides and groups
 uint32_t side(Handle p);                            // relationship group hash
 void setSide(Handle p, uint32_t side);
+void setHomeSide(Handle p, uint32_t side);          // the group the game puts it back in (default: the model's own)
+void stripLaw(Handle p);                            // no police, guard or bounty role: it reports, arrests and chases no one
+uint32_t homeSide(Handle p);
 int relationTo(Handle p, Handle other);
 Handle groupOf(Handle leader);                      // none while the game has taken the group away
 bool inGroup(Handle p, Handle group);
@@ -178,7 +185,8 @@ enum class Flag : uint8_t {
     OpenCombatWhenDefensiveAreaIsReached, PermitChargeBeyondDefensiveArea, QuitWhenTargetFleesInteractionFight,
     SwitchToAdvanceIfCantFindCover, UseCover, UseVehicle, FleeIfAnyPassengerDamagedByTarget, WaitToFleeUntilSiege,
     WaitToFleeUntilBreach, CanShootFromBoat, AllowFleeAsAmbientBoatOwner,
-    FleeIfAmbientAndInDifferentInteriorThanTarget, IntimidatedWhenDisarmed,
+    FleeIfAmbientAndInDifferentInteriorThanTarget, IntimidatedWhenDisarmed, CanArrest, CanExecuteTarget,
+    UseSweptSphereFriendlyBlockingDetection,
     Count
 };
 enum class Float : uint8_t {

@@ -37,6 +37,16 @@ void notify(const char* f, ...) {
     if (!ui::settings.cleanMode) showNotification(buf);
 }
 
+void toast(const char* f, ...) {
+    if (ui::settings.cleanMode) return;
+    char buf[512];
+    va_list ap;
+    va_start(ap, f);
+    vsnprintf(buf, sizeof(buf), f, ap);
+    va_end(ap);
+    showNotification(buf);
+}
+
 std::string upper(std::string s) {
     for (char& c : s)
         if (c >= 'a' && c <= 'z') c = char(c - 32);

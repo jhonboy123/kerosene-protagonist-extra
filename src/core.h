@@ -51,6 +51,7 @@
 namespace util {
 std::string fmt(const char* f, ...);
 void notify(const char* f, ...);  // corner notification (skipped in clean recording mode) + log
+void toast(const char* f, ...);   // corner notification only: for when the same event already has its own log line
 void log(const char* f, ...);     // ViceHook.log, prefixed "[Kerosene]"
 std::string upper(std::string s);
 std::string lower(std::string s);
@@ -92,7 +93,7 @@ struct Ini {
 //  jobs: slow work runs on a second script fiber, so the menu keeps drawing while a spawn waits
 // ============================================================================================
 namespace jobs {
-void post(const char* label, std::function<void()> fn);
+bool post(const char* label, std::function<void()> fn);
 bool busy();
 const char* current();
 void workerMain();  // script entry of the worker fiber
@@ -107,6 +108,7 @@ struct Model {
     std::string category;
     uint64_t key = 0;
     int8_t state = 0;  // 0 unchecked, 1 the game accepts it, -1 rejected
+    std::string setup;  // vehicles: 4th column, the version to apply (vpresets::encode: preset=, items=, kind=)
 };
 struct Category {
     std::string name;

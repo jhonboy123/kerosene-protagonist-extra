@@ -215,7 +215,14 @@ void applyTheme() {
     g_look.bannerAlpha = std::max(0.f, std::min(1.f, ini.getf("banner_image_opacity", 1.f)));
     g_look.backgroundAlpha = std::max(0.f, std::min(1.f, ini.getf("background_image_opacity", 1.f)));
     g_look.selectionAlpha = std::max(0.f, std::min(1.f, ini.getf("selection_image_opacity", 1.f)));
-    util::log("theme: %s (%s) applied", ct.name.c_str(), ct.file.c_str());
+    // Opening the menu re-reads the theme (reloadThemes): only a different file, or the same file saved again, is news.
+    static std::string s_loggedFile;
+    static FILETIME s_loggedTime{};
+    if (s_loggedFile != ct.file || CompareFileTime(&s_loggedTime, &g_appliedTime) != 0) {
+        s_loggedFile = ct.file;
+        s_loggedTime = g_appliedTime;
+        util::log("theme: %s (%s) applied", ct.name.c_str(), ct.file.c_str());
+    }
 }
 void ensureTheme() {
     if (g_applied != settings.accent) applyTheme();
@@ -408,6 +415,8 @@ bool g_down[256];
 int g_presses[256];       // presses since last frame (a tap shorter than a frame still counts)
 bool g_pressedNow[256];   // this frame's view
 bool g_usingPad = false;
+DWORD g_pollPressAt[256] = {};      // when the direct pad poll counted a press (GetTickCount)
+DWORD g_handlerPressAt[256] = {};   // when ViceHook's keyboard handler counted one
 
 enum Btn { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_SELECT, B_BACK, B_TOGGLE, B_COUNT };
 constexpr struct { int key, numpad, pad; } kNavKeys[B_TOGGLE] = {
@@ -529,6 +538,11 @@ void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
     }
     g_down[key] = !isUp;
     if (!isUp) {
+        if (isPadKey(int(key))) {
+            const DWORD t = GetTickCount();
+            if (t - g_pollPressAt[key] < 300) return;  // the poll already counted this press
+            g_handlerPressAt[key] = t;
+        }
         ++g_presses[key];
         g_usingPad = isPadKey(int(key));
     }
@@ -550,7 +564,88 @@ static void captureTick(double now) {
 bool keyDown(int vk) { return vk > 0 && vk < 256 && g_down[vk]; }
 bool keyPressed(int vk) { return vk > 0 && vk < 256 && g_pressedNow[vk]; }
 
+// The pad, read directly every frame as well (0.9.2). ViceHook only passes pad buttons to the keyboard handler while
+// the window it picked as the game's has focus; under some larp builds in full screen that check fails (reported:
+// the pad wouldn't open the menu), so the buttons the menu uses are also taken from getPadState / XInput here.
+// Both routes set the same keys, so a press seen by both is still one press. Only while a window of this process
+// is in front, so a pad never works the menu from behind another program.
+static bool gameInFront() {
+    HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    if (fg) GetWindowThreadProcessId(fg, &pid);
+    return fg && pid == GetCurrentProcessId();
+}
+
+static void pollPad() {
+    static const struct { WORD bit; int vk; } kMap[] = {
+        {0x0001, VK_GAMEPAD_DPAD_UP}, {0x0002, VK_GAMEPAD_DPAD_DOWN}, {0x0004, VK_GAMEPAD_DPAD_LEFT},
+        {0x0008, VK_GAMEPAD_DPAD_RIGHT}, {0x0200, VK_GAMEPAD_RIGHT_SHOULDER}, {0x1000, VK_GAMEPAD_A},
+        {0x2000, VK_GAMEPAD_B},
+    };
+    static WORD s_last = 0;
+    util::Pad pad{};
+    const WORD now = (util::padState(&pad) && gameInFront() && !g_capturing) ? pad.buttons : 0;
+    for (const auto& m : kMap) {
+        const bool was = (s_last & m.bit) != 0, is = (now & m.bit) != 0;
+        if (is && !was) {
+            g_down[m.vk] = true;
+            const DWORD t = GetTickCount();
+            if (t - g_handlerPressAt[m.vk] >= 300) {  // not already counted by the handler: one press, one step
+                ++g_presses[m.vk];
+                g_usingPad = true;
+                g_pollPressAt[m.vk] = t;
+            }
+        } else if (!is && was) g_down[m.vk] = false;
+    }
+    s_last = now;
+}
+
+// Full-screen check (0.9.2). ViceHook draws the menu in its own see-through window ("ViceHookOverlay") laid over the
+// game window, shown only while the window it picked as the game's is in front. If the menu is open, the game is in
+// front, and that window still isn't showing, the menu can't be seen: say why in the log (once per open), so a
+// report shows which window was in front and whether it fills the screen (exclusive full screen hides such windows).
+static void overlayWatch(double now, bool open) {
+    static double s_hiddenSince = 0;
+    static bool s_logged = false;
+    if (!open) { s_hiddenSince = 0; s_logged = false; return; }
+    HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    if (fg) GetWindowThreadProcessId(fg, &pid);
+    if (!fg || pid != GetCurrentProcessId()) { s_hiddenSince = 0; return; }
+    struct Find { HWND hwnd; } f{nullptr};
+    EnumWindows([](HWND h, LPARAM p) -> BOOL {
+        DWORD wp = 0;
+        GetWindowThreadProcessId(h, &wp);
+        wchar_t cls[32] = {};
+        if (wp == GetCurrentProcessId() && GetClassNameW(h, cls, 32) && wcscmp(cls, L"ViceHookOverlay") == 0) {
+            reinterpret_cast<Find*>(p)->hwnd = h;
+            return FALSE;
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&f));
+    if (f.hwnd && IsWindowVisible(f.hwnd)) { s_hiddenSince = 0; return; }
+    if (!s_hiddenSince) s_hiddenSince = now;
+    if (s_logged || now - s_hiddenSince < 2.0) return;
+    s_logged = true;
+    RECT wr{}, mr{};
+    GetWindowRect(fg, &wr);
+    MONITORINFO mi{sizeof mi};
+    if (GetMonitorInfoW(MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST), &mi)) mr = mi.rcMonitor;
+    wchar_t cls[64] = {};
+    GetClassNameW(fg, cls, 64);
+    const bool fills = wr.left <= mr.left && wr.top <= mr.top && wr.right >= mr.right && wr.bottom >= mr.bottom;
+    HWND owner = f.hwnd ? GetWindow(f.hwnd, GW_OWNER) : nullptr;
+    util::log("menu open but ViceHook's overlay isn't showing: game window %p (class %ls, %ldx%ld%s, style 0x%08lX), "
+              "overlay %s, drawn over window %p%s. If the game is in full screen, switch it to borderless / windowed "
+              "full screen (Alt+Enter on larp) and keep Windows' full-screen optimizations on for larp.exe.",
+              (void*)fg, cls, wr.right - wr.left, wr.bottom - wr.top, fills ? ", fills the screen" : "",
+              (unsigned long)GetWindowLongW(fg, GWL_STYLE), f.hwnd ? "exists" : "not created", (void*)owner,
+              owner && owner != fg ? " (not the window in front: ViceHook picked another window)" : "");
+}
+
 static void updateInput(double now) {
+    overlayWatch(now, isOpen());
+    pollPad();
     for (int k = 0; k < 256; ++k) {
         g_pressedNow[k] = g_presses[k] > 0;
         g_presses[k] = 0;

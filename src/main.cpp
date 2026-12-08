@@ -6,6 +6,8 @@ HMODULE g_module = nullptr;
 bool g_unloaded = false;
 
 namespace {
+HANDLE instanceMarker = nullptr;
+
 void buildMenus() {
     const int home = ui::create("Main Menu", "main_menu");  // id 0: where the menu opens
     const int playerM = player::buildMenu();
@@ -52,6 +54,9 @@ void buildMenus() {
 }
 
 void uiMain() {
+    static bool started = false;
+    if (started) return;
+    started = true;
     srand(GetTickCount());
     settingsm::load();
     speedometer::load();
@@ -62,12 +67,13 @@ void uiMain() {
     buildMenus();
 
     const uint32_t ver = getGameVersion();
-    util::log("v%s loaded (game %u, ViceHook %06X)", KEROSENE_VERSION_STRING, ver, getHookVersion());
+    const std::string key = ui::keyName(ui::hotkey(ui::Hotkey::Menu));
+    util::log("v%s ready (game %u, ViceHook %06X, %s): %s opens the menu", KEROSENE_VERSION_STRING, ver, getHookVersion(),
+              ui::layerName(), key.c_str());
     if (ver != KEROSENE_GAME_BUILD)
-        util::notify("Kerosene v%s: untested game build %u (made for " KEROSENE_GAME_BUILD_STR ")", KEROSENE_VERSION_STRING, ver);
+        util::toast("Kerosene v%s: untested game build %u (made for " KEROSENE_GAME_BUILD_STR ")", KEROSENE_VERSION_STRING, ver);
     else
-        util::notify("Kerosene v%s ready: %s opens the menu (pad: RB + d-pad left)", KEROSENE_VERSION_STRING,
-                     ui::keyName(ui::hotkey(ui::Hotkey::Menu)).c_str());
+        util::toast("Kerosene v%s ready: %s opens the menu (pad: RB + d-pad left)", KEROSENE_VERSION_STRING, key.c_str());
 
     bool recovered = false;
     double last = util::now();
@@ -92,6 +98,7 @@ void uiMain() {
             player::tick(now);
             weapons::tick(now);
             vehicles::tick(now);
+            teleport::tick(now);
             speedometer::tick(now);
             visuals::tick(now);
             peds::tick();
@@ -119,17 +126,29 @@ void uiMain() {
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     switch (reason) {
-    case DLL_PROCESS_ATTACH:
+    case DLL_PROCESS_ATTACH: {
+        wchar_t name[80]{};
+        swprintf_s(name, L"Local\\KeroseneMandy-%lu", GetCurrentProcessId());
+        instanceMarker = CreateEventW(nullptr, TRUE, FALSE, name);
+        if (!instanceMarker) return FALSE;
+        if (GetLastError() == ERROR_ALREADY_EXISTS) {
+            CloseHandle(instanceMarker);
+            instanceMarker = nullptr;
+            return TRUE;
+        }
         g_module = module;
         DisableThreadLibraryCalls(module);
         scriptRegister(module, uiMain);
         scriptRegister(module, jobs::workerMain);
         keyboardHandlerRegister(ui::onKeyboard);
         break;
+    }
     case DLL_PROCESS_DETACH:
+        if (!instanceMarker) break;
         firstperson::shutdown();  // puts the game's camera call and view request back (no natives)
         keyboardHandlerUnregister(ui::onKeyboard);
         scriptUnregister(module);
+        CloseHandle(instanceMarker);
         break;
     }
     return TRUE;

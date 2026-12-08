@@ -3,8 +3,9 @@
 // Data: Kerosene\locations.txt (id | x | y | z | region | district | category | flags | name | area). The shipped
 // list comes from the "GTA VI Landmarks Data" (CC BY 4.0, gtadb.org and contributors). Those positions are placed by
 // the community on the map and are approximate, so:
-//  - z 0 means "find the ground": we go up to 800 m, let the collision stream in, then drop onto the ground (the
-//    waypoint teleport's tested approach). Buildings are landed on, interiors need a fixed spot.
+//  - z 0 means "find the ground": teleport.cpp holds you low over the spot while its collision streams in, then puts
+//    you on the ground (or on the water: rivers, canals, bays, the sea). Buildings are landed on, interiors need a
+//    fixed spot.
 //  - Fix Last Location saves where you really are as that place's exact spot (locations_fixes.txt, with height),
 //    and every fixed place also calibrates the rest: one fix shifts all positions, two or more far apart fit a
 //    shift + scale + rotation (least squares), so a handful of fixes corrects the whole map.
@@ -92,41 +93,17 @@ void addRecent(int i) {
     if (g_recent.size() > 15) g_recent.resize(15);
 }
 
-void go(int i) {
-    if (i < 0 || i >= int(g_locs.size())) return;
-    if (freecam::active()) return util::notify("Turn the freecam off first");
+bool go(int i) {
+    if (i < 0 || i >= int(g_locs.size())) return false;
     const Loc& l = g_locs[size_t(i)];
-    const Vector3 d = target(l);
-    const std::string name = l.name;
-    const bool exact = l.fixed || l.z > 1.f;
-    bookmarks::rememberSpot();
+    teleport::Request r;
+    r.to = target(l);
+    r.mode = (l.fixed || l.z > 1.f) ? teleport::Mode::Exact : teleport::Mode::Ground;  // a checked spot, or find the ground
+    r.label = l.name;
+    if (!teleport::go(r)) return false;
     g_last = i;
     addRecent(i);
-    jobs::post("Teleporting", [d, name, exact] {
-        Entity e = game::mover();
-        if (exact) {  // a checked spot: put it there and hold it while the collision streams in
-            for (int t = 0; t < 3000; t += 50) {
-                STREAMING::REQUEST_COLLISION_AT_COORD(d);
-                game::teleport(e, d);
-                if (t >= 200 && ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY(e)) break;
-                WAIT(50);
-            }
-            return util::notify("Teleported to %s", name.c_str());
-        }
-        for (int t = 0; t < 5000; t += 50) {
-            STREAMING::REQUEST_COLLISION_AT_COORD(game::vec(d.x, d.y, 800.f));
-            float z = 0;
-            if (game::groundZ(d, &z)) {
-                game::teleport(e, game::vec(d.x, d.y, z + 1.0f));
-                util::log("locations: %s -> %.1f %.1f, ground %.1f", name.c_str(), d.x, d.y, z);
-                return util::notify("Teleported to %s", name.c_str());
-            }
-            game::teleport(e, game::vec(d.x, d.y, 800.f));  // hold high while the area loads
-            WAIT(50);
-        }
-        game::teleport(e, game::vec(d.x, d.y, 5.f));
-        util::notify("%s: no ground found (water?), placed near sea level", name.c_str());
-    });
+    return true;
 }
 
 std::string describe(const Loc& l) {

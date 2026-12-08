@@ -7,6 +7,7 @@
 - **Movement and hotkeys.** The ViceHook input change lets movement and gameplay keys through while Kerosene is open. F1 opens Kerosene by default in LarpCity. On compatible LarpCity builds, the HUD shows whether F5 selected automatic controls or on-foot controls.
 - **Wardrobe and saved models.** Wardrobe changes verify the equipped pieces and attempt to restore the previous outfit when a combination fails. In **Home → Peds**, save a named model and outfit, then load, rename, update or delete it in **Saved Models**.
 - **Player and vehicle controls.** Player includes Infinite Focus, Body Fat and Muscle. The optional [LarpCity F10 profile](controls/Import-F10.ini) binds crouch to Ctrl, Focus to Caps Lock and radio to O, leaving Q available for the excavator bucket. Import it from LarpCity's F10 settings to use these bindings.
+- **Selected fixes in 0.9.0-mandy.2.** Teleports to map locations and waypoints wait for terrain or water to load. Vehicle Spawner checks for clearance, removes factory trackers where the game allows it, and saves the police equipment when you capture a vehicle. Bodyguards stay on your side after accidental hits. The menu also reads the controller shortcut directly in fullscreen. These fixes come from [Kerosene 0.9.1-alpha](https://github.com/ACDevkit/Kerosene/releases/tag/v0.9.1-alpha) and [0.9.2-alpha](https://github.com/ACDevkit/Kerosene/releases/tag/v0.9.2-alpha).
 
 ## NSFW wardrobe
 

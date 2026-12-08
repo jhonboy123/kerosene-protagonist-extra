@@ -112,6 +112,15 @@ bool slot(const Info& info, uint32_t slotHash, uint32_t* out) {
     return guardedPartGet(info.ecs, slotHash, out);
 }
 
+// The mod kit the car was made with (CVehicleModComponent +0x2E0, fittedModKitHash: VISE player-swap-and-mods doc).
+// A police car's parts belong to its kit, so a copy needs the kit before the parts.
+uint32_t kit(const Info& info) {
+    const uint64_t c = info.compC1E ? info.compC1E : info.comp;
+    uint32_t k = 0;
+    if (!check() || !c || !peek(c + 0x2E0, &k, 4)) return 0;
+    return k;
+}
+
 #else  // the simulator, and builds that aren't MSVC
 bool inspect(const Entity&, Info* out) {
     *out = Info{};
@@ -121,6 +130,7 @@ bool slot(const Info&, uint32_t, uint32_t* out) {
     *out = 0;
     return false;
 }
+uint32_t kit(const Info&) { return 0; }
 #endif
 
 }  // namespace vmods
